@@ -300,16 +300,18 @@
     ];
 
     function parseReceiptText(rawText) {
-      if (!rawText || !rawText.trim()) return [];
+      if (!rawText || !rawText.trim()) return { items: [], skippedLines: [] };
       const lines = rawText
         .split(/\r?\n/)
         .map((l) => l.replace(/^[>\-•*]+\s*/, '').trim())
         .filter(Boolean);
       const items = [];
+      const skippedLines = [];
 
       lines.forEach((line, idx) => {
         if (IGNORED_LINE_PATTERNS.some((rx) => rx.test(line))) return;
-        const full = line.match(/^(.+?)\s+(\d+)\s+R?\$?\s*([\d.,]+)\s+R?\$?\s*([\d.,]+)$/);
+
+        const full = line.match(/^(.+?)\s+(\d+)\s*x?\s+R?\$?\s*([\d.,]+)\s+R?\$?\s*([\d.,]+)$/i);
         if (full) {
           const [, name, qtyStr, unitStr, totalStr] = full;
           const qty = Math.max(1, Number.parseInt(qtyStr, 10) || 1);
@@ -325,9 +327,32 @@
               isServiceFee: SERVICE_FEE_PATTERNS.some((rx) => rx.test(name)),
               assignedIds: [],
             });
+            return;
           }
-          return;
         }
+
+        const withQty = line.match(/^(.+?)\s+(\d+)\s*x\s+R?\$?\s*([\d.,]+)$/i)
+          || line.match(/^(.+?)\s+R?\$?\s*([\d.,]+)\s*\((\d+)\s*un\.?\)$/i);
+        if (withQty) {
+          const isSecondPattern = Boolean(withQty[3]);
+          const name = withQty[1];
+          const qty = Math.max(1, Number.parseInt(isSecondPattern ? withQty[3] : withQty[2], 10) || 1);
+          const unitCents = toCents(isSecondPattern ? withQty[2] : withQty[3]);
+          const totalCents = unitCents * qty;
+          if (name.trim() && totalCents > 0) {
+            items.push({
+              id: makeId(`item_${idx}`),
+              name: name.trim(),
+              qty,
+              unitCents,
+              totalCents,
+              isServiceFee: SERVICE_FEE_PATTERNS.some((rx) => rx.test(name)),
+              assignedIds: [],
+            });
+            return;
+          }
+        }
+
         const simple = line.match(/^(.+?)\s+R?\$?\s*([\d.,]+)$/);
         if (simple) {
           const [, name, totalStr] = simple;
@@ -342,10 +367,14 @@
               isServiceFee: SERVICE_FEE_PATTERNS.some((rx) => rx.test(name)),
               assignedIds: [],
             });
+            return;
           }
         }
+
+        skippedLines.push(line);
       });
-      return items;
+
+      return { items, skippedLines };
     }
 
     function distributeCentsEqually(totalCents, participantIds) {
@@ -450,6 +479,33 @@
       return body + crc16Ccitt(body);
     }
 
+    async function copyTextSafe(text) {
+      const value = String(text || '');
+      if (!value) return false;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(value);
+          return true;
+        }
+      } catch {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return Boolean(ok);
+      } catch {
+        return false;
+      }
+    }
+
     function emptyState() {
       return {
         hasCompletedOnboarding: false,
@@ -459,7 +515,9 @@
         splitAllEqually: false,
         serviceFeeMode: 'proportional',
         items: [],
+        editingItemId: null,
         pixConfig: { pixKey: '', merchantName: '' },
+        notice: null,
       };
     }
 
@@ -495,10 +553,12 @@
             ? parsed.serviceFeeMode
             : 'proportional',
           items,
+          editingItemId: null,
           pixConfig: {
             pixKey: String(parsed.pixConfig?.pixKey || ''),
             merchantName: String(parsed.pixConfig?.merchantName || ''),
           },
+          notice: null,
         };
       } catch {
         return emptyState();
@@ -506,10 +566,25 @@
     }
 
     let state = loadState();
-    function setState(updater) {
+    let noticeTimer = null;
+
+    function setState(updater, { persist = true } = {}) {
       state = typeof updater === 'function' ? updater(state) : updater;
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+      if (persist) {
+        try {
+          const { notice, editingItemId, ...toSave } = state;
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+        } catch {}
+      }
       render();
+    }
+
+    function showNotice(message, type = 'info') {
+      if (noticeTimer) clearTimeout(noticeTimer);
+      setState((s) => ({ ...s, notice: { message, type } }), { persist: false });
+      noticeTimer = setTimeout(() => {
+        setState((s) => ({ ...s, notice: null }), { persist: false });
+      }, 3600);
     }
 
     const appEl = document.getElementById('app');
@@ -523,13 +598,13 @@
                 <p class="section-title">Fecha Comanda</p>
                 <h1 style="margin:6px 0 10px;font-size:22px;line-height:1.25;">Divida a conta sem pagar por isso</h1>
                 <p style="margin:0;color:var(--text-secondary);font-size:14px;">
-                  Funciona offline direto no aparelho, sem IA decidindo nada nos bastidores. Você cadastra as pessoas, marca quem estava no rolê e confere os valores antes de fechar.
+                  Funciona offline direto no aparelho. Você cadastra as pessoas, marca quem estava no rolê, edita o que precisar e confere tudo antes de fechar.
                 </p>
               </div>
               <div class="card section-block">
                 <div class="row-item"><div><strong>1. Pessoas e presentes no rolê</strong><div style="font-size:12px;color:var(--text-secondary);">Começa vazio: cadastre quem costuma ir e marque quem está presente hoje.</div></div></div>
                 <div class="row-item"><div><strong>2. Rateio geral ou por item</strong><div style="font-size:12px;color:var(--text-secondary);">Use o controle fixo para dividir tudo igual ou detalhe item por item.</div></div></div>
-                <div class="row-item"><div><strong>3. Edição livre e Pix</strong><div style="font-size:12px;color:var(--text-secondary);">Comandas mudam de formato: edite qualquer linha, taxa ou divisão e gere Pix Copia e Cola.</div></div></div>
+                <div class="row-item"><div><strong>3. Edição livre e Pix</strong><div style="font-size:12px;color:var(--text-secondary);">Edite qualquer linha ou taxa na hora e gere Pix Copia e Cola.</div></div></div>
               </div>
               <button type="button" class="btn btn-primary" id="btn-start" style="width:100%;">Começar</button>
             </main>
@@ -550,111 +625,14 @@
         serviceFeeMode: state.serviceFeeMode,
       });
 
+      const noticeHtml = state.notice
+        ? `<div class="notice-box ${state.notice.type === 'warn' ? 'notice-warn' : ''}" style="margin-bottom:14px;">${escapeHtml(state.notice.message)}</div>`
+        : '';
+
       let bodyHtml = '';
 
       if (state.activeTab === 'comanda') {
-        const itemsHtml = state.items.length === 0
-          ? '<div class="empty-state">Nenhum item ainda. Cole o texto da comanda ou adicione um item abaixo.</div>'
-          : state.items.map((item) => {
-              const chips = state.splitAllEqually
-                ? `<span style="font-size:12px;color:var(--text-secondary);">Dividido igualmente entre ${presentPeople.length} presente(s)</span>`
-                : presentPeople.length === 0
-                  ? '<span style="font-size:12px;color:var(--warn-text);">Marque pessoas presentes na aba Pessoas</span>'
-                  : presentPeople.map((person) => {
-                      const active = item.assignedIds.includes(person.id);
-                      return `<button type="button" class="chip ${active ? 'is-selected' : ''}" data-toggle-item="${escapeHtml(item.id)}" data-person="${escapeHtml(person.id)}">${escapeHtml(person.name)}</button>`;
-                    }).join('');
-
-                            return `
-                <div class="row-item" style="flex-direction:column;align-items:stretch;">
-                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-                    <div>
-                      <div style="font-weight:500;">${escapeHtml(item.name)}</div>
-                      <div style="font-size:12px;color:var(--text-secondary);">
-                        ${item.qty > 1 ? `${item.qty}x · ` : ''}${item.isServiceFee ? 'Taxa / serviço' : 'Item'}
-                      </div>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:6px;">
-                      <span class="tabular-nums" style="font-weight:600;">${formatBRL(item.totalCents)}</span>
-                      <button type="button" class="btn btn-ghost" data-remove-item="${escapeHtml(item.id)}" aria-label="Remover item">✕</button>
-                    </div>
-                  </div>
-                  ${item.isServiceFee ? '' : `<div class="chip-group" style="margin-top:8px;">${chips}</div>`}
-                </div>
-              `;
-            }).join('');
-
-        bodyHtml = `
-          <div class="section-block">
-            <div class="section-header"><h2 class="section-title">Colar texto da comanda</h2></div>
-            <div class="card">
-              <textarea id="receipt-input" class="textarea" placeholder="Ex.:&#10;Chopp Brahma 3 12,00 36,00&#10;Porção Batata 29,90&#10;Serviço 10% 6,59"></textarea>
-              <div style="display:flex;gap:8px;margin-top:10px;">
-                <button type="button" class="btn btn-primary" id="btn-parse-receipt">Ler comanda</button>
-                <button type="button" class="btn" id="btn-clear-receipt">Limpar texto</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="section-block">
-            <div class="section-header"><h2 class="section-title">Adicionar item manual</h2></div>
-            <div class="card">
-              <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;">
-                <input type="text" id="manual-item-name" class="input" placeholder="Nome do item ou taxa" />
-                <input type="text" id="manual-item-price" class="input tabular-nums" inputmode="decimal" placeholder="0,00" />
-              </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;">
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
-                  <input type="checkbox" id="manual-item-fee" />
-                  Marcar como taxa / serviço
-                </label>
-                <button type="button" class="btn" id="btn-add-item">Adicionar</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="section-block">
-            <div class="section-header">
-              <h2 class="section-title">Itens (${state.items.length})</h2>
-              <span class="tabular-nums" style="font-size:12px;color:var(--text-secondary);">Total: ${formatBRL(split.grandTotalCents)}</span>
-            </div>
-            <div class="card">${itemsHtml}</div>
-          </div>
-        `;
-      } else if (state.activeTab === 'pessoas') {
-        const peopleHtml = state.people.length === 0
-          ? '<div class="empty-state">Nenhuma pessoa cadastrada ainda.</div>'
-          : state.people.map((person) => {
-              const isPresent = state.presentIds.includes(person.id);
-              return `
-                <div class="row-item">
-                  <button type="button" class="chip ${isPresent ? 'is-selected' : ''}" data-toggle-present="${escapeHtml(person.id)}">
-                    ${isPresent ? 'Presente' : 'Ausente'}
-                  </button>
-                  <span style="flex:1;font-weight:500;">${escapeHtml(person.name)}</span>
-                  <button type="button" class="btn btn-ghost" data-remove-person="${escapeHtml(person.id)}" aria-label="Remover pessoa">✕</button>
-                </div>
-              `;
-            }).join('');
-
-        bodyHtml = `
-          <div class="section-block">
-            <div class="section-header"><h2 class="section-title">Cadastrar pessoa</h2></div>
-            <div class="card" style="display:flex;gap:8px;">
-              <input type="text" id="person-name-input" class="input" placeholder="Nome de quem vai dividir" />
-              <button type="button" class="btn btn-primary" id="btn-add-person">Adicionar</button>
-            </div>
-          </div>
-
-          <div class="section-block">
-            <div class="section-header">
-              <h2 class="section-title">Presentes no rolê (${presentPeople.length}/${state.people.length})</h2>
-            </div>
-            <div class="card">${peopleHtml}</div>
-          </div>
-        `;
-      } else {
-        const feeOptions = [
+                const feeOptions = [
           { value: 'proportional', label: 'Proporcional ao consumo' },
           { value: 'equal', label: 'Igual entre presentes' },
           { value: 'none', label: 'Não incluir' },
@@ -690,6 +668,7 @@
             }).join('');
 
         bodyHtml = `
+          ${noticeHtml}
           <div class="section-block">
             <div class="section-header"><h2 class="section-title">Taxa de serviço / comissão</h2></div>
             <div class="card">
@@ -763,7 +742,7 @@
       document.querySelectorAll('[data-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const tab = btn.getAttribute('data-tab');
-          setState((s) => ({ ...s, activeTab: tab }));
+          setState((s) => ({ ...s, activeTab: tab, editingItemId: null }));
         });
       });
 
@@ -774,8 +753,11 @@
       if (state.activeTab === 'comanda') {
         document.getElementById('btn-parse-receipt')?.addEventListener('click', () => {
           const raw = document.getElementById('receipt-input')?.value || '';
-          const parsed = parseReceiptText(raw);
-          if (parsed.length === 0) return;
+          const { items: parsed, skippedLines } = parseReceiptText(raw);
+          if (parsed.length === 0) {
+            showNotice('Nenhum item válido encontrado no texto colado.', 'warn');
+            return;
+          }
           setState((s) => ({
             ...s,
             items: [
@@ -786,6 +768,11 @@
               })),
             ],
           }));
+          if (skippedLines.length > 0) {
+            showNotice(`${parsed.length} item(ns) adicionado(s); ${skippedLines.length} linha(s) ignorada(s).`, 'warn');
+          } else {
+            showNotice(`${parsed.length} item(ns) adicionado(s) da comanda.`);
+          }
         });
 
         document.getElementById('btn-clear-receipt')?.addEventListener('click', () => {
@@ -800,7 +787,10 @@
           const name = (nameEl?.value || '').trim();
           const totalCents = toCents(priceEl?.value || '');
           const isServiceFee = Boolean(feeEl?.checked);
-          if (!name || totalCents <= 0) return;
+          if (!name || totalCents <= 0) {
+            showNotice('Preencha nome e valor maior que zero para adicionar.', 'warn');
+            return;
+          }
           setState((s) => ({
             ...s,
             items: [
@@ -816,6 +806,47 @@
               },
             ],
           }));
+          showNotice('Item adicionado.');
+        });
+
+        document.querySelectorAll('[data-edit-item]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const itemId = btn.getAttribute('data-edit-item');
+            setState((s) => ({ ...s, editingItemId: itemId }), { persist: false });
+          });
+        });
+
+        document.querySelectorAll('[data-cancel-edit]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            setState((s) => ({ ...s, editingItemId: null }), { persist: false });
+          });
+        });
+
+        document.querySelectorAll('[data-save-edit]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const itemId = btn.getAttribute('data-save-edit');
+            const nameVal = (document.getElementById(`edit-item-name-${itemId}`)?.value || '').trim();
+            const priceVal = toCents(document.getElementById(`edit-item-price-${itemId}`)?.value || '');
+            if (!nameVal || priceVal <= 0) {
+              showNotice('Informe nome válido e valor maior que zero.', 'warn');
+              return;
+            }
+            setState((s) => ({
+              ...s,
+              editingItemId: null,
+              items: s.items.map((item) => {
+                if (item.id !== itemId) return item;
+                const qty = Math.max(1, item.qty || 1);
+                return {
+                  ...item,
+                  name: nameVal,
+                  totalCents: priceVal,
+                  unitCents: Math.round(priceVal / qty),
+                };
+              }),
+            }));
+            showNotice('Item atualizado.');
+          });
         });
 
         document.querySelectorAll('[data-toggle-item]').forEach((btn) => {
@@ -841,7 +872,11 @@
         document.querySelectorAll('[data-remove-item]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const itemId = btn.getAttribute('data-remove-item');
-            setState((s) => ({ ...s, items: s.items.filter((i) => i.id !== itemId) }));
+            setState((s) => ({
+              ...s,
+              editingItemId: s.editingItemId === itemId ? null : s.editingItemId,
+              items: s.items.filter((i) => i.id !== itemId),
+            }));
           });
         });
       } else if (state.activeTab === 'pessoas') {
@@ -909,14 +944,17 @@
             ...s,
             pixConfig: { pixKey, merchantName },
           }));
+          showNotice('Chave Pix guardada.');
         });
 
         document.querySelectorAll('[data-copy-pix]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             const code = btn.getAttribute('data-copy-pix') || '';
-            try {
-              if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(code);
-            } catch {}
+            const ok = await copyTextSafe(code);
+            showNotice(
+              ok ? 'Pix Copia e Cola copiado.' : 'Não foi possível copiar automaticamente; copie o código exibido.',
+              ok ? 'info' : 'warn'
+            );
           });
         });
 
@@ -925,7 +963,8 @@
         });
 
         document.getElementById('btn-close-bill')?.addEventListener('click', () => {
-          setState((s) => ({ ...s, items: [] }));
+          setState((s) => ({ ...s, items: [], editingItemId: null }));
+          showNotice('Comanda limpa.');
         });
       }
     }
@@ -934,5 +973,3 @@
   </script>
 </body>
 </html>
-
-   
