@@ -1,0 +1,11 @@
+{
+  "appId": "com.fechacomanda.app",
+  "appName": "Fecha Comanda",
+  "webDir": "dist",
+  "backgroundColor": "#0d0f12",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}
