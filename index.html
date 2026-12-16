@@ -621,5 +621,318 @@
             <div class="card">${itemsHtml}</div>
           </div>
         `;
+      } else if (state.activeTab === 'pessoas') {
+        const peopleHtml = state.people.length === 0
+          ? '<div class="empty-state">Nenhuma pessoa cadastrada ainda.</div>'
+          : state.people.map((person) => {
+              const isPresent = state.presentIds.includes(person.id);
+              return `
+                <div class="row-item">
+                  <button type="button" class="chip ${isPresent ? 'is-selected' : ''}" data-toggle-present="${escapeHtml(person.id)}">
+                    ${isPresent ? 'Presente' : 'Ausente'}
+                  </button>
+                  <span style="flex:1;font-weight:500;">${escapeHtml(person.name)}</span>
+                  <button type="button" class="btn btn-ghost" data-remove-person="${escapeHtml(person.id)}" aria-label="Remover pessoa">✕</button>
+                </div>
+              `;
+            }).join('');
+
+        bodyHtml = `
+          <div class="section-block">
+            <div class="section-header"><h2 class="section-title">Cadastrar pessoa</h2></div>
+            <div class="card" style="display:flex;gap:8px;">
+              <input type="text" id="person-name-input" class="input" placeholder="Nome de quem vai dividir" />
+              <button type="button" class="btn btn-primary" id="btn-add-person">Adicionar</button>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-header">
+              <h2 class="section-title">Presentes no rolê (${presentPeople.length}/${state.people.length})</h2>
+            </div>
+            <div class="card">${peopleHtml}</div>
+          </div>
+        `;
+      } else {
+        const feeOptions = [
+          { value: 'proportional', label: 'Proporcional ao consumo' },
+          { value: 'equal', label: 'Igual entre presentes' },
+          { value: 'none', label: 'Não incluir' },
+        ];
+
+        const feeChipsHtml = feeOptions.map((opt) => (
+          `<button type="button" class="chip ${state.serviceFeeMode === opt.value ? 'is-selected' : ''}" data-fee-mode="${opt.value}">${opt.label}</button>`
+        )).join('');
+
+        const summaryRowsHtml = presentPeople.length === 0
+          ? '<div class="empty-state">Marque quem está presente na aba Pessoas para calcular o acerto.</div>'
+          : presentPeople.map((person) => {
+              const amount = split.balances[person.id] || 0;
+              const pixCode = buildPixCopiaECola({
+                pixKey: state.pixConfig.pixKey,
+                merchantName: state.pixConfig.merchantName,
+                amountCents: amount,
+              });
+              return `
+                <div class="row-item" style="flex-direction:column;align-items:stretch;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span style="font-weight:500;">${escapeHtml(person.name)}</span>
+                    <span class="tabular-nums" style="font-weight:600;">${formatBRL(amount)}</span>
+                  </div>
+                  ${pixCode ? `
+                    <div style="margin-top:8px;">
+                      <div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px;word-break:break-all;">${escapeHtml(pixCode)}</div>
+                      <button type="button" class="btn" data-copy-pix="${escapeHtml(pixCode)}">Copiar Pix Copia e Cola</button>
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('');
+
+        bodyHtml = `
+          <div class="section-block">
+            <div class="section-header"><h2 class="section-title">Taxa de serviço / comissão</h2></div>
+            <div class="card">
+              <div class="chip-group">${feeChipsHtml}</div>
+              <div style="display:flex;justify-content:space-between;margin-top:12px;font-size:13px;color:var(--text-secondary);">
+                <span>Itens</span>
+                <span class="tabular-nums">${formatBRL(split.itemsTotalCents)}</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;margin-top:4px;font-size:13px;color:var(--text-secondary);">
+                <span>Taxa aplicada</span>
+                <span class="tabular-nums">${formatBRL(split.appliedServiceFeeCents)}</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--border-subtle);font-weight:600;">
+                <span>Total geral</span>
+                <span class="tabular-nums">${formatBRL(split.grandTotalCents)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-header"><h2 class="section-title">Acerto por pessoa</h2></div>
+            <div class="card">${summaryRowsHtml}</div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-header"><h2 class="section-title">Chave Pix para receber</h2></div>
+            <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+              <input type="text" id="pix-key-input" class="input" value="${escapeHtml(state.pixConfig.pixKey)}" placeholder="Chave Pix (CPF, e-mail, telefone ou aleatória)" />
+              <input type="text" id="pix-name-input" class="input" value="${escapeHtml(state.pixConfig.merchantName)}" placeholder="Nome do recebedor (opcional)" />
+              <button type="button" class="btn" id="btn-save-pix">Salvar Pix</button>
+            </div>
+          </div>
+
+          <div class="section-block" style="display:flex;gap:8px;">
+            <button type="button" class="btn" id="btn-print-summary" style="flex:1;">Imprimir / Salvar PDF</button>
+            <button type="button" class="btn" id="btn-close-bill" style="color:var(--danger-text);">Limpar comanda</button>
+          </div>
+        `;
+      }
+
+      appEl.innerHTML = `
+        <div class="app-shell">
+          <header class="app-header">
+            <div>
+              <h1 class="app-title">Fecha Comanda</h1>
+              <p class="app-subtitle">${presentPeople.length} presente(s) · ${state.items.length} item(ns)</p>
+            </div>
+            <span class="tabular-nums" style="font-weight:600;">${formatBRL(split.grandTotalCents)}</span>
+          </header>
+
+          <div class="split-mode-bar">
+            <div>
+              <div class="split-mode-label">Dividir tudo entre os presentes</div>
+              <div class="split-mode-hint">${state.splitAllEqually ? 'Rateio igual ativo' : 'Rateio por item selecionado'}</div>
+            </div>
+            <button type="button" class="chip ${state.splitAllEqually ? 'is-selected' : ''}" id="toggle-split-all">
+              ${state.splitAllEqually ? 'Ligado' : 'Desligado'}
+            </button>
+          </div>
+
+          <main class="app-main">${bodyHtml}</main>
+
+          <nav class="bottom-nav" aria-label="Navegação principal">
+            <button type="button" class="nav-btn ${state.activeTab === 'comanda' ? 'is-active' : ''}" data-tab="comanda">Comanda</button>
+            <button type="button" class="nav-btn ${state.activeTab === 'pessoas' ? 'is-active' : ''}" data-tab="pessoas">Pessoas</button>
+            <button type="button" class="nav-btn ${state.activeTab === 'resumo' ? 'is-active' : ''}" data-tab="resumo">Resumo</button>
+          </nav>
+        </div>
+      `;
+
+      document.querySelectorAll('[data-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const tab = btn.getAttribute('data-tab');
+          setState((s) => ({ ...s, activeTab: tab }));
+        });
+      });
+
+      document.getElementById('toggle-split-all')?.addEventListener('click', () => {
+        setState((s) => ({ ...s, splitAllEqually: !s.splitAllEqually }));
+      });
+
+      if (state.activeTab === 'comanda') {
+        document.getElementById('btn-parse-receipt')?.addEventListener('click', () => {
+          const raw = document.getElementById('receipt-input')?.value || '';
+          const parsed = parseReceiptText(raw);
+          if (parsed.length === 0) return;
+          setState((s) => ({
+            ...s,
+            items: [
+              ...s.items,
+              ...parsed.map((item) => ({
+                ...item,
+                assignedIds: item.isServiceFee ? [] : [...s.presentIds],
+              })),
+            ],
+          }));
+        });
+
+        document.getElementById('btn-clear-receipt')?.addEventListener('click', () => {
+          const el = document.getElementById('receipt-input');
+          if (el) el.value = '';
+        });
+
+        document.getElementById('btn-add-item')?.addEventListener('click', () => {
+          const nameEl = document.getElementById('manual-item-name');
+          const priceEl = document.getElementById('manual-item-price');
+          const feeEl = document.getElementById('manual-item-fee');
+          const name = (nameEl?.value || '').trim();
+          const totalCents = toCents(priceEl?.value || '');
+          const isServiceFee = Boolean(feeEl?.checked);
+          if (!name || totalCents <= 0) return;
+          setState((s) => ({
+            ...s,
+            items: [
+              ...s.items,
+              {
+                id: makeId('item'),
+                name,
+                qty: 1,
+                unitCents: totalCents,
+                totalCents,
+                isServiceFee,
+                assignedIds: isServiceFee ? [] : [...s.presentIds],
+              },
+            ],
+          }));
+        });
+
+        document.querySelectorAll('[data-toggle-item]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const itemId = btn.getAttribute('data-toggle-item');
+            const personId = btn.getAttribute('data-person');
+            setState((s) => ({
+              ...s,
+              items: s.items.map((item) => {
+                if (item.id !== itemId) return item;
+                const exists = item.assignedIds.includes(personId);
+                return {
+                  ...item,
+                  assignedIds: exists
+                    ? item.assignedIds.filter((id) => id !== personId)
+                    : [...item.assignedIds, personId],
+                };
+              }),
+            }));
+          });
+        });
+
+        document.querySelectorAll('[data-remove-item]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const itemId = btn.getAttribute('data-remove-item');
+            setState((s) => ({ ...s, items: s.items.filter((i) => i.id !== itemId) }));
+          });
+        });
+      } else if (state.activeTab === 'pessoas') {
+        const addPerson = () => {
+          const input = document.getElementById('person-name-input');
+          const name = (input?.value || '').trim();
+          if (!name) return;
+          const id = makeId('person');
+          setState((s) => ({
+            ...s,
+            people: [...s.people, { id, name }],
+            presentIds: [...s.presentIds, id],
+          }));
+        };
+
+        document.getElementById('btn-add-person')?.addEventListener('click', addPerson);
+        document.getElementById('person-name-input')?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            addPerson();
+          }
+        });
+
+        document.querySelectorAll('[data-toggle-present]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const personId = btn.getAttribute('data-toggle-present');
+            setState((s) => {
+              const isPresent = s.presentIds.includes(personId);
+              return {
+                ...s,
+                presentIds: isPresent
+                  ? s.presentIds.filter((id) => id !== personId)
+                  : [...s.presentIds, personId],
+              };
+            });
+          });
+        });
+
+        document.querySelectorAll('[data-remove-person]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const personId = btn.getAttribute('data-remove-person');
+            setState((s) => ({
+              ...s,
+              people: s.people.filter((p) => p.id !== personId),
+              presentIds: s.presentIds.filter((id) => id !== personId),
+              items: s.items.map((item) => ({
+                ...item,
+                assignedIds: item.assignedIds.filter((id) => id !== personId),
+              })),
+            }));
+          });
+        });
+      } else {
+        document.querySelectorAll('[data-fee-mode]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const mode = btn.getAttribute('data-fee-mode');
+            setState((s) => ({ ...s, serviceFeeMode: mode }));
+          });
+        });
+
+        document.getElementById('btn-save-pix')?.addEventListener('click', () => {
+          const pixKey = (document.getElementById('pix-key-input')?.value || '').trim();
+          const merchantName = (document.getElementById('pix-name-input')?.value || '').trim();
+          setState((s) => ({
+            ...s,
+            pixConfig: { pixKey, merchantName },
+          }));
+        });
+
+        document.querySelectorAll('[data-copy-pix]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const code = btn.getAttribute('data-copy-pix') || '';
+            try {
+              if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(code);
+            } catch {}
+          });
+        });
+
+        document.getElementById('btn-print-summary')?.addEventListener('click', () => {
+          window.print();
+        });
+
+        document.getElementById('btn-close-bill')?.addEventListener('click', () => {
+          setState((s) => ({ ...s, items: [] }));
+        });
+      }
+    }
+
+    render();
+  </script>
+</body>
+</html>
 
    
