@@ -543,6 +543,12 @@
 
       const presentPeople = state.people.filter((p) => state.presentIds.includes(p.id));
       const presentIds = presentPeople.map((p) => p.id);
+      const split = calculateBillSplit({
+        items: state.items,
+        presentIds,
+        splitAllEqually: state.splitAllEqually,
+        serviceFeeMode: state.serviceFeeMode,
+      });
 
       let bodyHtml = '';
 
@@ -560,5 +566,4 @@
                     }).join('');
 
               return `
-                <div class="row-item" style="flex-direction:column;align-items:stretch;">
-                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+   
