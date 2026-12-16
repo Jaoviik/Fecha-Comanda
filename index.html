@@ -565,5 +565,61 @@
                       return `<button type="button" class="chip ${active ? 'is-selected' : ''}" data-toggle-item="${escapeHtml(item.id)}" data-person="${escapeHtml(person.id)}">${escapeHtml(person.name)}</button>`;
                     }).join('');
 
-              return `
+                            return `
+                <div class="row-item" style="flex-direction:column;align-items:stretch;">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                    <div>
+                      <div style="font-weight:500;">${escapeHtml(item.name)}</div>
+                      <div style="font-size:12px;color:var(--text-secondary);">
+                        ${item.qty > 1 ? `${item.qty}x · ` : ''}${item.isServiceFee ? 'Taxa / serviço' : 'Item'}
+                      </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <span class="tabular-nums" style="font-weight:600;">${formatBRL(item.totalCents)}</span>
+                      <button type="button" class="btn btn-ghost" data-remove-item="${escapeHtml(item.id)}" aria-label="Remover item">✕</button>
+                    </div>
+                  </div>
+                  ${item.isServiceFee ? '' : `<div class="chip-group" style="margin-top:8px;">${chips}</div>`}
+                </div>
+              `;
+            }).join('');
+
+        bodyHtml = `
+          <div class="section-block">
+            <div class="section-header"><h2 class="section-title">Colar texto da comanda</h2></div>
+            <div class="card">
+              <textarea id="receipt-input" class="textarea" placeholder="Ex.:&#10;Chopp Brahma 3 12,00 36,00&#10;Porção Batata 29,90&#10;Serviço 10% 6,59"></textarea>
+              <div style="display:flex;gap:8px;margin-top:10px;">
+                <button type="button" class="btn btn-primary" id="btn-parse-receipt">Ler comanda</button>
+                <button type="button" class="btn" id="btn-clear-receipt">Limpar texto</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-header"><h2 class="section-title">Adicionar item manual</h2></div>
+            <div class="card">
+              <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;">
+                <input type="text" id="manual-item-name" class="input" placeholder="Nome do item ou taxa" />
+                <input type="text" id="manual-item-price" class="input tabular-nums" inputmode="decimal" placeholder="0,00" />
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                  <input type="checkbox" id="manual-item-fee" />
+                  Marcar como taxa / serviço
+                </label>
+                <button type="button" class="btn" id="btn-add-item">Adicionar</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-header">
+              <h2 class="section-title">Itens (${state.items.length})</h2>
+              <span class="tabular-nums" style="font-size:12px;color:var(--text-secondary);">Total: ${formatBRL(split.grandTotalCents)}</span>
+            </div>
+            <div class="card">${itemsHtml}</div>
+          </div>
+        `;
+
    
